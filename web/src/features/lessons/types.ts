@@ -6,8 +6,8 @@ export interface VocabularyItem {
   english: string;
   vietnameseExample: string;
   englishExample: string;
-  audioUrl?: string;
-  exampleAudioUrl?: string;
+  audioUrl?: string | null;
+  exampleAudioUrl?: string | null;
 }
 
 export interface Lesson {

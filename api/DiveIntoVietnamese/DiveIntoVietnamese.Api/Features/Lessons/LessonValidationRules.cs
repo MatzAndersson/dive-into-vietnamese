@@ -103,7 +103,7 @@ namespace DiveIntoVietnamese.Api.Features.Lessons
 
                     if (item.TryGetProperty("id", out var id) &&
                         (id.ValueKind != JsonValueKind.String ||
-                         !Guid.TryParseExact(id.GetString(), "D", out var parsedId) || !ids.Add(parsedId)))
+                         id.GetString()!.Length != 36 || !Guid.TryParseExact(id.GetString(), "D", out var parsedId) || !ids.Add(parsedId)))
                     {
                         return false;
                     }
@@ -288,11 +288,12 @@ namespace DiveIntoVietnamese.Api.Features.Lessons
 
         private static bool HasValidOptionalAudioUrl(JsonElement item, string propertyName)
         {
-            if (!item.TryGetProperty(propertyName, out var property)) return true;
+            if (!item.TryGetProperty(propertyName, out var property) || property.ValueKind == JsonValueKind.Null) return true;
             if (property.ValueKind != JsonValueKind.String) return false;
             var value = property.GetString();
+            if (value == "") return true;
             return !string.IsNullOrWhiteSpace(value) && value.Length <= UrlMaxLength &&
-                   !value.Any(char.IsWhiteSpace) &&
+                   !value.Any(char.IsWhiteSpace) && !value.Contains('\\') &&
                    (value.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) &&
                    Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
                    (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&

@@ -52,8 +52,9 @@ export function validateVocabularyJson(value: string | undefined) {
         if (typeof vocabularyItem.id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(vocabularyItem.id) || ids.has(vocabularyItem.id.toLowerCase())) return true;
         ids.add(vocabularyItem.id.toLowerCase());
       }
-      if (("audioUrl" in vocabularyItem && !isAudioUrl(vocabularyItem.audioUrl)) ||
-          ("exampleAudioUrl" in vocabularyItem && !isAudioUrl(vocabularyItem.exampleAudioUrl))) return true;
+      if ([vocabularyItem.audioUrl, vocabularyItem.exampleAudioUrl].some(
+        (url) => url !== undefined && url !== null && url !== "" && !isAudioUrl(url),
+      )) return true;
 
       return (
         typeof vocabularyItem.vietnamese !== "string" ||

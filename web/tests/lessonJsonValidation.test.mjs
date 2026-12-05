@@ -15,18 +15,34 @@ test("vocabulary accepts legacy and audio metadata without changing JSON", () =>
 });
 
 test("vocabulary rejects invalid metadata and duplicate identifiers", () => {
-  for (const item of [{ id: null }, { id: "bad" }, { audioUrl: "" }, { audioUrl: null }, { audioUrl: "javascript:alert(1)" }, { exampleAudioUrl: 3 }, { exampleAudioUrl: "https://" }]) {
+  for (const item of [{ id: null }, { id: "bad" }, { id: ` ${id}` }, { id: `${id} ` }, { audioUrl: "javascript:alert(1)" }, { exampleAudioUrl: 3 }, { exampleAudioUrl: "https://" }]) {
     assert.throws(() => validateVocabularyJson(JSON.stringify([{ ...word, ...item }])));
   }
   assert.throws(() => validateVocabularyJson(JSON.stringify([{ ...word, id }, { ...word, id: id.toUpperCase() }])));
   for (const json of ["[", "{}", JSON.stringify([{ ...word, englishExample: "" }])]) assert.throws(() => validateVocabularyJson(json));
 });
 
+test("optional audio values preserve legacy JSON and reject malformed nonempty URLs", () => {
+  for (const field of ["audioUrl", "exampleAudioUrl"]) {
+    for (const value of [null, "", "https://example.com/audio.mp3", "http://example.com/audio.mp3"]) {
+      const json = JSON.stringify([{ ...word, [field]: value }]);
+      assert.equal(validateVocabularyJson(json), json);
+    }
+    for (const value of [42, false, {}, " ", "https://", "https:///path", "https://example.com:invalid/a", "https://example.com\\path", "https://exa mple.com", "javascript:alert(1)"]) {
+      assert.throws(() => validateVocabularyJson(JSON.stringify([{ ...word, [field]: value }])));
+    }
+  }
+});
+
 test("learner parsing keeps legacy words and hides invalid audio", () => {
-  const parsed = parseVocabulary(JSON.stringify([null, { vietnamese: "chào", english: "hello", audioUrl: "javascript:alert(1)" }, { ...word, audioUrl: "https://example.com/audio.mp3" }]));
+  const json = JSON.stringify([null, { vietnamese: "chào", english: "hello", audioUrl: "javascript:alert(1)", exampleAudioUrl: "https:///bad" }, { ...word, audioUrl: "https://example.com/audio.mp3", exampleAudioUrl: "https://example.com/example.mp3" }]);
+  const parsed = parseVocabulary(json);
   assert.equal(parsed.length, 2);
   assert.equal(parsed[0].audioUrl, undefined);
   assert.equal(parsed[1].audioUrl, "https://example.com/audio.mp3");
+  assert.equal(parsed[0].exampleAudioUrl, undefined);
+  assert.equal(parsed[1].exampleAudioUrl, "https://example.com/example.mp3");
+  assert.equal(JSON.parse(json)[1].exampleAudioUrl, "https:///bad");
 });
 
 test("twenty realistic audio entries fit the existing JSON limit", () => {
