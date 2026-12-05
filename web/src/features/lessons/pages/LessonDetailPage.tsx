@@ -3,19 +3,12 @@ import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getLessonById } from "../api";
 import QuestionAnswer from "../components/QuestionAnswer";
+import { parseVocabulary } from "../vocabulary";
 
 type ConversationLine = {
   speaker: string;
   vietnamese: string;
   english: string;
-};
-
-type VocabularyItem = {
-  vietnamese: string;
-  english: string;
-  vietnameseExample?: string;
-  englishExample?: string;
-  audioUrl?: string;
 };
 
 type GrammarItem = {
@@ -39,27 +32,6 @@ type LessonQuestion = {
   question: string;
   answer?: string;
 };
-
-function parseVocabulary(vocabularyJson?: string | null): VocabularyItem[] {
-  if (!vocabularyJson) {
-    return [];
-  }
-
-  try {
-    const parsed = JSON.parse(vocabularyJson);
-
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-
-    return parsed.filter(
-      (item): item is VocabularyItem =>
-        typeof item.vietnamese === "string" && typeof item.english === "string",
-    );
-  } catch {
-    return [];
-  }
-}
 
 function parseQuestions(json?: string | null): LessonQuestion[] {
   if (!json?.trim()) {

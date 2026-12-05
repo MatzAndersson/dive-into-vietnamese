@@ -54,7 +54,7 @@ namespace DiveIntoVietnamese.Api.Features.Lessons
                     .MaximumLength(LessonValidationRules.StructuredJsonMaxLength)
                     .WithMessage($"Vocabulary JSON cannot be longer than {LessonValidationRules.StructuredJsonMaxLength} characters.")
                     .Must(LessonValidationRules.BeValidVocabularyJson)
-                    .WithMessage("Vocabulary JSON must be a valid JSON array where each item includes vietnamese, english, vietnameseExample, and englishExample.");
+                    .WithMessage("Vocabulary JSON must contain the required text fields, valid unique IDs, and valid HTTP(S) audio URLs.");
 
                 RuleFor(x => x.QuestionsJson)
                     .MaximumLength(LessonValidationRules.StructuredJsonMaxLength)
