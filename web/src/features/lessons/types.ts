@@ -1,5 +1,15 @@
 export type LessonLevel = "Beginner" | "Intermediate" | "Advanced";
 
+export interface VocabularyItem {
+  id?: string;
+  vietnamese: string;
+  english: string;
+  vietnameseExample: string;
+  englishExample: string;
+  audioUrl?: string;
+  exampleAudioUrl?: string;
+}
+
 export interface Lesson {
   id: number;
   title: string;

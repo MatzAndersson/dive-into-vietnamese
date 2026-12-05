@@ -1,9 +1,5 @@
-type VocabularyItem = {
-  vietnamese: string;
-  english: string;
-  vietnameseExample: string;
-  englishExample: string;
-};
+import type { VocabularyItem } from "./types";
+import { isAudioUrl } from "./vocabulary.ts";
 
 type ConversationLine = {
   speaker: string;
@@ -44,12 +40,20 @@ export function validateVocabularyJson(value: string | undefined) {
       throw new Error("Vocabulary JSON must be an array.");
     }
 
+    const ids = new Set<string>();
     const hasInvalidItem = parsed.some((item) => {
       if (typeof item !== "object" || item === null) {
         return true;
       }
 
       const vocabularyItem = item as Partial<VocabularyItem>;
+
+      if ("id" in vocabularyItem) {
+        if (typeof vocabularyItem.id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(vocabularyItem.id) || ids.has(vocabularyItem.id.toLowerCase())) return true;
+        ids.add(vocabularyItem.id.toLowerCase());
+      }
+      if (("audioUrl" in vocabularyItem && !isAudioUrl(vocabularyItem.audioUrl)) ||
+          ("exampleAudioUrl" in vocabularyItem && !isAudioUrl(vocabularyItem.exampleAudioUrl))) return true;
 
       return (
         typeof vocabularyItem.vietnamese !== "string" ||
@@ -65,7 +69,7 @@ export function validateVocabularyJson(value: string | undefined) {
 
     if (hasInvalidItem) {
       throw new Error(
-        "Each vocabulary item must include vietnamese, english, vietnameseExample, and englishExample fields.",
+        "Each vocabulary item must include the required text fields and valid optional IDs and audio URLs; IDs must be unique.",
       );
     }
 

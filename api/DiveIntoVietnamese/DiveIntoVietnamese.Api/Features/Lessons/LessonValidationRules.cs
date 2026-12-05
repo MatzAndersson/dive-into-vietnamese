@@ -73,6 +73,7 @@ namespace DiveIntoVietnamese.Api.Features.Lessons
                     return false;
                 }
 
+                var ids = new HashSet<Guid>();
                 foreach (var item in document.RootElement.EnumerateArray())
                 {
                     if (item.ValueKind != JsonValueKind.Object)
@@ -96,6 +97,18 @@ namespace DiveIntoVietnamese.Api.Features.Lessons
                     }
 
                     if (!HasNonEmptyStringProperty(item, "englishExample"))
+                    {
+                        return false;
+                    }
+
+                    if (item.TryGetProperty("id", out var id) &&
+                        (id.ValueKind != JsonValueKind.String ||
+                         !Guid.TryParseExact(id.GetString(), "D", out var parsedId) || !ids.Add(parsedId)))
+                    {
+                        return false;
+                    }
+
+                    if (!HasValidOptionalAudioUrl(item, "audioUrl") || !HasValidOptionalAudioUrl(item, "exampleAudioUrl"))
                     {
                         return false;
                     }
@@ -271,6 +284,19 @@ namespace DiveIntoVietnamese.Api.Features.Lessons
             {
                 return false;
             }
+        }
+
+        private static bool HasValidOptionalAudioUrl(JsonElement item, string propertyName)
+        {
+            if (!item.TryGetProperty(propertyName, out var property)) return true;
+            if (property.ValueKind != JsonValueKind.String) return false;
+            var value = property.GetString();
+            return !string.IsNullOrWhiteSpace(value) && value.Length <= UrlMaxLength &&
+                   !value.Any(char.IsWhiteSpace) &&
+                   (value.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) &&
+                   Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
+                   (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
+                   !string.IsNullOrEmpty(uri.Host);
         }
 
         private static bool HasNonEmptyStringProperty(JsonElement item, string propertyName)
