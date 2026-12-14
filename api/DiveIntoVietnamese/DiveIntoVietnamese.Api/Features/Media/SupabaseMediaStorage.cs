@@ -63,14 +63,11 @@ public sealed class SupabaseMediaStorage : IMediaStorage
             HttpCompletionOption.ResponseHeadersRead,
             cancellationToken);
 
-        var responseBody = await response.Content.ReadAsStringAsync(
-            cancellationToken);
-
         if (!response.IsSuccessStatusCode)
         {
             throw new InvalidOperationException(
                 $"Supabase Storage upload failed " +
-                $"({(int)response.StatusCode}): {responseBody}");
+                $"({(int)response.StatusCode}).");
         }
 
         var publicUrl =

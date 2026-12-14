@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 
 namespace DiveIntoVietnamese.Api.Features.Media;
 
@@ -9,6 +9,7 @@ public static class MediaUploadEndpoints
 
     private const long MaxAudioBytes =
         25L * 1024 * 1024;
+    private const long MaxVocabularyAudioBytes = 2L * 1024 * 1024;
 
     public static IEndpointRouteBuilder MapMediaEndpoints(
         this IEndpointRouteBuilder app)
@@ -30,6 +31,7 @@ public static class MediaUploadEndpoints
         string category,
         HttpRequest request,
         IMediaStorage storage,
+        IAudioInspector audioInspector,
         CancellationToken cancellationToken)
     {
         if (!request.Headers.TryGetValue(
@@ -127,7 +129,8 @@ public static class MediaUploadEndpoints
             });
         }
 
-        if (!HasExpectedFileSignature(
+        if (!string.Equals(category.Trim(), "vocabulary-audio", StringComparison.OrdinalIgnoreCase) &&
+            !HasExpectedFileSignature(
                 fileBytes,
                 rule.ContentType))
         {
@@ -137,6 +140,15 @@ public static class MediaUploadEndpoints
                     "The file contents do not match " +
                     "the selected file type."
             });
+        }
+
+        if (string.Equals(category.Trim(), "vocabulary-audio", StringComparison.OrdinalIgnoreCase))
+        {
+            var inspection = await audioInspector.InspectAsync(fileBytes, rule.ContentType, cancellationToken);
+            if (inspection == AudioInspectionResult.Unavailable)
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+            if (inspection != AudioInspectionResult.Valid)
+                return Results.BadRequest(new { message = "The audio file is invalid or unsupported." });
         }
 
         var objectPath =
@@ -191,6 +203,8 @@ public static class MediaUploadEndpoints
                 _ => null
             },
 
+            "vocabulary-audio" => GetAudioRule(extension, "vocabulary", MaxVocabularyAudioBytes),
+
             "conversation-audio" => extension switch
             {
                 ".mp3" => new UploadRule(
@@ -211,6 +225,14 @@ public static class MediaUploadEndpoints
             _ => null
         };
     }
+
+    private static UploadRule? GetAudioRule(string extension, string folder, long maxBytes) => extension switch
+    {
+        ".webm" => new UploadRule(folder, ".webm", "audio/webm", maxBytes),
+        ".m4a" => new UploadRule(folder, ".m4a", "audio/mp4", maxBytes),
+        ".mp4" => new UploadRule(folder, ".mp4", "audio/mp4", maxBytes),
+        _ => null
+    };
 
     private static bool IsCompatibleContentType(
         string? incomingContentType,
@@ -315,7 +337,7 @@ public static class MediaUploadEndpoints
                 HasMp3Signature(bytes),
 
             "audio/mp4" =>
-                HasM4aSignature(bytes),
+                bytes.Length >= 12 && Encoding.ASCII.GetString(bytes, 4, 4) == "ftyp",
 
             _ => false
 
@@ -337,12 +359,6 @@ public static class MediaUploadEndpoints
 
         return hasId3Header || hasMpegFrameHeader;
     }
-    private static bool HasM4aSignature(byte[] bytes)
-    {
-        return bytes.Length >= 12 &&
-               Encoding.ASCII.GetString(bytes, 4, 4) == "ftyp";
-    }
-
     private static long FormatMegabytes(long bytes)
     {
         return bytes / 1024 / 1024;

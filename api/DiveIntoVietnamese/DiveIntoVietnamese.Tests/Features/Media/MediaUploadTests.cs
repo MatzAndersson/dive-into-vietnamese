@@ -1,0 +1,188 @@
+using System.Net;
+using System.Security.Claims;
+using DiveIntoVietnamese.Api.Features.Media;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+namespace DiveIntoVietnamese.Tests.Features.Media;
+
+public class MediaUploadTests
+{
+    [Theory]
+    [InlineData("vocabulary-audio", "voice.webm", "audio/webm", HttpStatusCode.OK)]
+    [InlineData("vocabulary-audio", "voice.m4a", "audio/mp4", HttpStatusCode.OK)]
+    [InlineData("vocabulary-audio", "voice.mp4", "audio/mp4", HttpStatusCode.OK)]
+    [InlineData("vocabulary-audio", "voice.exe", "audio/webm", HttpStatusCode.BadRequest)]
+    [InlineData("vocabulary-audio", "voice.webm", "video/webm", HttpStatusCode.BadRequest)]
+    public async Task ValidatesVocabularyType(string category, string name, string mime, HttpStatusCode expected)
+    {
+        await using var host = await CreateHost();
+        var response = await Upload(host.Client, category, name, mime, [1, 2, 3]);
+        Assert.Equal(expected, response.StatusCode);
+        Assert.Equal(expected == HttpStatusCode.OK, host.Storage.Path is not null);
+        if (host.Storage.Path is not null)
+            Assert.Matches(@"^vocabulary/\d{4}/\d{2}/[0-9a-f]{32}\.(webm|m4a|mp4)$", host.Storage.Path);
+    }
+
+    [Fact]
+    public async Task EnforcesVocabularyLimitWhileRetainingConversationLimit()
+    {
+        await using var host = await CreateHost();
+        Assert.Equal(HttpStatusCode.OK, (await Upload(host.Client, "vocabulary-audio", "x.webm", "audio/webm", new byte[2 * 1024 * 1024])).StatusCode);
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await Upload(host.Client, "vocabulary-audio", "x.webm", "audio/webm", new byte[2 * 1024 * 1024 + 1])).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Upload(host.Client, "conversation-audio", "x.mp3", "audio/mpeg", new byte[] { 0x49, 0x44, 0x33 })).StatusCode);
+    }
+
+    [Fact]
+    public async Task RejectsOversizedBodyWithoutContentLengthBeforeStorage()
+    {
+        await using var host = await CreateHost();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/media/upload/vocabulary-audio");
+        request.Headers.Add("X-File-Name", "x.webm");
+        request.Content = new UnknownLengthContent(new byte[2 * 1024 * 1024 + 1]);
+        request.Content.Headers.ContentType = new("audio/webm");
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, (await host.Client.SendAsync(request)).StatusCode);
+        Assert.Null(host.Storage.Path);
+    }
+
+    [Theory]
+    [InlineData(AudioInspectionResult.Invalid, HttpStatusCode.BadRequest)]
+    [InlineData(AudioInspectionResult.Unavailable, HttpStatusCode.ServiceUnavailable)]
+    public async Task RejectsWhenInspectionDoesNotSucceed(AudioInspectionResult result, HttpStatusCode status)
+    {
+        await using var host = await CreateHost(result);
+        Assert.Equal(status, (await Upload(host.Client, "vocabulary-audio", "x.webm", "audio/webm", [1])).StatusCode);
+        Assert.Null(host.Storage.Path);
+    }
+
+    [Fact]
+    public async Task ExistingImageUploadDoesNotRequireAudioInspection()
+    {
+        await using var host = await CreateHost(AudioInspectionResult.Unavailable);
+        Assert.Equal(HttpStatusCode.OK, (await Upload(host.Client, "lesson-image", "x.png", "image/png", [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("x.mp3", "audio/mpeg")]
+    [InlineData("x.m4a", "audio/mp4")]
+    public async Task ConversationAudioDoesNotRequireAudioInspection(string name, string contentType)
+    {
+        await using var host = await CreateHost(useDefaultInspector: true);
+        byte[] bytes = contentType == "audio/mpeg" ? [0x49, 0x44, 0x33] : [0, 0, 0, 0, 0x66, 0x74, 0x79, 0x70, 0, 0, 0, 0];
+        Assert.Equal(HttpStatusCode.OK, (await Upload(host.Client, "conversation-audio", name, contentType, bytes)).StatusCode);
+        Assert.NotNull(host.Storage.Path);
+    }
+
+    [Fact]
+    public async Task SuccessfulUploadsUseUniquePaths()
+    {
+        await using var host = await CreateHost();
+        await Upload(host.Client, "vocabulary-audio", "../../name.webm", "audio/webm", [1]);
+        var first = host.Storage.Path;
+        await Upload(host.Client, "vocabulary-audio", "../../name.webm", "audio/webm", [1]);
+        Assert.NotEqual(first, host.Storage.Path);
+        Assert.Matches(@"^vocabulary/\d{4}/\d{2}/[0-9a-f]{32}\.webm$", host.Storage.Path!);
+    }
+
+    [Theory]
+    [InlineData("opus.webm", "audio/webm", HttpStatusCode.OK)]
+    [InlineData("opus.mka", "audio/webm", HttpStatusCode.BadRequest)]
+    [InlineData("mixed.webm", "audio/webm", HttpStatusCode.BadRequest)]
+    [InlineData("aac.m4a", "audio/mp4", HttpStatusCode.OK)]
+    public async Task RealInspectionControlsStorage(string fixture, string mime, HttpStatusCode expected)
+    {
+        using var inspector = new FfprobeAudioInspector(Options.Create(new AudioInspectionOptions
+        {
+            ExecutablePath = Environment.GetEnvironmentVariable("FFPROBE_TEST_PATH") ?? "ffprobe"
+        }));
+        await using var host = await CreateHost(inspector: inspector);
+        var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", fixture));
+        var filename = mime == "audio/webm" ? "x.webm" : "x.m4a";
+        Assert.Equal(expected, (await Upload(host.Client, "vocabulary-audio", filename, mime, bytes)).StatusCode);
+        Assert.Equal(expected == HttpStatusCode.OK, host.Storage.Path is not null);
+    }
+
+    [Theory]
+    [InlineData("Admin", HttpStatusCode.OK)]
+    [InlineData("Teacher", HttpStatusCode.OK)]
+    [InlineData("Learner", HttpStatusCode.Forbidden)]
+    [InlineData(null, HttpStatusCode.Unauthorized)]
+    public async Task AuthorizationMatrix(string? role, HttpStatusCode expected)
+    {
+        await using var host = await CreateHost(role: role);
+        Assert.Equal(expected, (await Upload(host.Client, "vocabulary-audio", "x.webm", "audio/webm", [1])).StatusCode);
+        Assert.Equal(expected == HttpStatusCode.OK, host.Storage.Path is not null);
+    }
+
+    private static async Task<HttpResponseMessage> Upload(HttpClient client, string category, string name, string mime, byte[] bytes)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/media/upload/{category}");
+        request.Headers.Add("X-File-Name", name);
+        request.Content = new ByteArrayContent(bytes);
+        request.Content.Headers.ContentType = new(mime);
+        return await client.SendAsync(request);
+    }
+
+    private static async Task<TestHost> CreateHost(AudioInspectionResult result = AudioInspectionResult.Valid, bool useDefaultInspector = false, string? role = "Admin", IAudioInspector? inspector = null)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddAuthentication("test").AddCookie("test", options =>
+        {
+            options.Events.OnRedirectToAccessDenied = context =>
+            {
+                context.Response.StatusCode = 403;
+                return Task.CompletedTask;
+            };
+            options.Events.OnRedirectToLogin = context =>
+            {
+                context.Response.StatusCode = 401;
+                return Task.CompletedTask;
+            };
+        });
+        builder.Services.AddAuthorization(options => options.AddPolicy("CanManageLessons", policy => policy.RequireRole("Admin", "Teacher")));
+        var storage = new FakeStorage();
+        builder.Services.AddSingleton<IMediaStorage>(storage);
+        builder.Services.AddSingleton<IAudioInspector>(inspector ?? (useDefaultInspector ? new UnavailableAudioInspector() : new FakeInspector(result)));
+        var app = builder.Build();
+        app.Use(async (context, next) =>
+        {
+            if (role is not null) context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, role)], "test"));
+            await next();
+        });
+        app.UseAuthorization();
+        app.MapMediaEndpoints();
+        await app.StartAsync();
+        return new TestHost(app, storage);
+    }
+
+    private sealed record TestHost(WebApplication App, FakeStorage Storage) : IAsyncDisposable
+    {
+        public HttpClient Client { get; } = App.GetTestClient();
+        public async ValueTask DisposeAsync() { Client.Dispose(); await App.DisposeAsync(); }
+    }
+
+    private sealed class FakeInspector(AudioInspectionResult result) : IAudioInspector
+    {
+        public Task<AudioInspectionResult> InspectAsync(byte[] bytes, string contentType, CancellationToken cancellationToken) => Task.FromResult(result);
+    }
+
+    private sealed class UnknownLengthContent(byte[] bytes) : HttpContent
+    {
+        protected override bool TryComputeLength(out long length) { length = 0; return false; }
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => stream.WriteAsync(bytes).AsTask();
+    }
+
+    private sealed class FakeStorage : IMediaStorage
+    {
+        public string? Path { get; private set; }
+        public Task<MediaUploadResult> UploadAsync(Stream fileStream, string contentType, string objectPath, CancellationToken cancellationToken)
+        {
+            Path = objectPath;
+            return Task.FromResult(new MediaUploadResult("https://example.test/asset", objectPath));
+        }
+    }
+}

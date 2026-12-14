@@ -24,12 +24,21 @@
 	</ItemGroup>
 
   <ItemGroup>
+    <None Update="Features\Media\Fixtures\*" CopyToOutputDirectory="PreserveNewest" TargetPath="Fixtures\%(Filename)%(Extension)" />
     <Using Include="Xunit" />
   </ItemGroup>
 
   <ItemGroup>
 	  <ProjectReference Include="..\DiveIntoVietnamese.Api\DiveIntoVietnamese.Api.csproj" />
+      <ProjectReference Include="..\ProbeTestHelper\ProbeTestHelper.csproj" ReferenceOutputAssembly="false" />
     
   </ItemGroup>
+
+  <Target Name="CopyProbeTestHelper" AfterTargets="Build">
+    <ItemGroup>
+      <ProbeHelperFiles Include="..\ProbeTestHelper\bin\$(Configuration)\net10.0\ProbeTestHelper*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ProbeHelperFiles)" DestinationFolder="$(OutDir)ProbeTestHelper" />
+  </Target>
 
 </Project>

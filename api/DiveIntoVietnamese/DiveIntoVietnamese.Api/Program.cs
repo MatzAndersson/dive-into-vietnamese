@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Identity;
+﻿using Microsoft.AspNetCore.Identity;
 using DiveIntoVietnamese.Api.Data;
 using DiveIntoVietnamese.Api.Features.Auth;
 
@@ -118,6 +118,8 @@ builder.Services
 builder.Services.AddHttpClient<
     IMediaStorage,
     SupabaseMediaStorage>();
+builder.Services.Configure<AudioInspectionOptions>(builder.Configuration.GetSection("AudioInspection"));
+builder.Services.AddSingleton<IAudioInspector, FfprobeAudioInspector>();
 
 
 var app = builder.Build();
