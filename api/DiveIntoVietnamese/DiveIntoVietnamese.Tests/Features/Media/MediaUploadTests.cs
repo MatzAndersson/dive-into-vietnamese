@@ -4,6 +4,9 @@ using DiveIntoVietnamese.Api.Features.Media;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.AspNetCore.DataProtection.Repositories;
+using System.Xml.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
@@ -17,7 +20,10 @@ public class MediaUploadTests
     [InlineData("vocabulary-audio", "voice.mp4", "audio/mp4", HttpStatusCode.OK)]
     [InlineData("vocabulary-audio", "voice.exe", "audio/webm", HttpStatusCode.BadRequest)]
     [InlineData("vocabulary-audio", "voice.webm", "video/webm", HttpStatusCode.BadRequest)]
-    public async Task ValidatesVocabularyType(string category, string name, string mime, HttpStatusCode expected)
+    [InlineData("vocabulary-audio", "voice.webm", null, HttpStatusCode.BadRequest)]
+    [InlineData("vocabulary-audio", "voice.webm", "application/octet-stream", HttpStatusCode.BadRequest)]
+    [InlineData("vocabulary-audio", "voice.m4a", "audio/x-m4a", HttpStatusCode.OK)]
+    public async Task ValidatesVocabularyType(string category, string name, string? mime, HttpStatusCode expected)
     {
         await using var host = await CreateHost();
         var response = await Upload(host.Client, category, name, mime, [1, 2, 3]);
@@ -25,6 +31,55 @@ public class MediaUploadTests
         Assert.Equal(expected == HttpStatusCode.OK, host.Storage.Path is not null);
         if (host.Storage.Path is not null)
             Assert.Matches(@"^vocabulary/\d{4}/\d{2}/[0-9a-f]{32}\.(webm|m4a|mp4)$", host.Storage.Path);
+    }
+
+    [Theory]
+    [InlineData("lesson-image", "x.png", null)]
+    [InlineData("lesson-image", "x.png", "application/octet-stream")]
+    [InlineData("conversation-audio", "x.mp3", null)]
+    [InlineData("conversation-audio", "x.mp3", "application/octet-stream")]
+    public async Task LegacyCategoriesStillAcceptMissingAndGenericMime(string category, string name, string? mime)
+    {
+        await using var host = await CreateHost();
+        byte[] bytes = category == "lesson-image" ? [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] : [0x49, 0x44, 0x33];
+        Assert.Equal(HttpStatusCode.OK, (await Upload(host.Client, category, name, mime, bytes)).StatusCode);
+    }
+
+    [Fact]
+    public async Task StorageFailureReturnsSanitizedResponse()
+    {
+        await using var host = await CreateHost();
+        host.Storage.Failure = new InvalidOperationException("secret storage detail");
+        var response = await Upload(host.Client, "vocabulary-audio", "x.webm", "audio/webm", [1]);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.DoesNotContain("secret", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task StorageTimeoutReturnsSanitizedResponse()
+    {
+        await using var host = await CreateHost();
+        host.Storage.Failure = new OperationCanceledException("secret timeout detail");
+        var response = await Upload(host.Client, "vocabulary-audio", "x.webm", "audio/webm", [1]);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.DoesNotContain("secret", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task RequestCancellationReachesStorage()
+    {
+        await using var host = await CreateHost();
+        host.Storage.WaitForCancellation = true;
+        using var cancellation = new CancellationTokenSource();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/media/upload/vocabulary-audio");
+        request.Headers.Add("X-File-Name", "x.webm");
+        request.Content = new ByteArrayContent([1]);
+        request.Content.Headers.ContentType = new("audio/webm");
+        var upload = host.Client.SendAsync(request, cancellation.Token);
+        await host.Storage.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => upload);
+        await host.Storage.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
     [Fact]
@@ -117,12 +172,12 @@ public class MediaUploadTests
         Assert.Equal(expected == HttpStatusCode.OK, host.Storage.Path is not null);
     }
 
-    private static async Task<HttpResponseMessage> Upload(HttpClient client, string category, string name, string mime, byte[] bytes)
+    private static async Task<HttpResponseMessage> Upload(HttpClient client, string category, string name, string? mime, byte[] bytes)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/media/upload/{category}");
         request.Headers.Add("X-File-Name", name);
         request.Content = new ByteArrayContent(bytes);
-        request.Content.Headers.ContentType = new(mime);
+        if (mime is not null) request.Content.Headers.ContentType = new(mime);
         return await client.SendAsync(request);
     }
 
@@ -130,18 +185,11 @@ public class MediaUploadTests
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
+        builder.Services.Configure<KeyManagementOptions>(options => options.XmlRepository = new TestKeyRepository());
         builder.Services.AddAuthentication("test").AddCookie("test", options =>
         {
-            options.Events.OnRedirectToAccessDenied = context =>
-            {
-                context.Response.StatusCode = 403;
-                return Task.CompletedTask;
-            };
-            options.Events.OnRedirectToLogin = context =>
-            {
-                context.Response.StatusCode = 401;
-                return Task.CompletedTask;
-            };
+            options.Events.OnRedirectToAccessDenied = context => { context.Response.StatusCode = 403; return Task.CompletedTask; };
+            options.Events.OnRedirectToLogin = context => { context.Response.StatusCode = 401; return Task.CompletedTask; };
         });
         builder.Services.AddAuthorization(options => options.AddPolicy("CanManageLessons", policy => policy.RequireRole("Admin", "Teacher")));
         var storage = new FakeStorage();
@@ -170,6 +218,13 @@ public class MediaUploadTests
         public Task<AudioInspectionResult> InspectAsync(byte[] bytes, string contentType, CancellationToken cancellationToken) => Task.FromResult(result);
     }
 
+    private sealed class TestKeyRepository : IXmlRepository
+    {
+        private readonly List<XElement> _keys = [];
+        public IReadOnlyCollection<XElement> GetAllElements() => _keys.AsReadOnly();
+        public void StoreElement(XElement element, string friendlyName) => _keys.Add(element);
+    }
+
     private sealed class UnknownLengthContent(byte[] bytes) : HttpContent
     {
         protected override bool TryComputeLength(out long length) { length = 0; return false; }
@@ -179,10 +234,21 @@ public class MediaUploadTests
     private sealed class FakeStorage : IMediaStorage
     {
         public string? Path { get; private set; }
-        public Task<MediaUploadResult> UploadAsync(Stream fileStream, string contentType, string objectPath, CancellationToken cancellationToken)
+        public Exception? Failure { get; set; }
+        public bool WaitForCancellation { get; set; }
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async Task<MediaUploadResult> UploadAsync(Stream fileStream, string contentType, string objectPath, CancellationToken cancellationToken)
         {
+            if (Failure is not null) throw Failure;
+            if (WaitForCancellation)
+            {
+                Started.SetResult();
+                try { await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken); }
+                catch (OperationCanceledException) { Cancelled.SetResult(); throw; }
+            }
             Path = objectPath;
-            return Task.FromResult(new MediaUploadResult("https://example.test/asset", objectPath));
+            return new MediaUploadResult("https://example.test/asset", objectPath);
         }
     }
 }

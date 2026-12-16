@@ -63,7 +63,9 @@ public sealed class FfprobeAudioInspector(IOptions<AudioInspectionOptions> optio
                 try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
                 catch (InvalidOperationException) { }
                 catch (Win32Exception) { }
-                await process.WaitForExitAsync(CancellationToken.None);
+                try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(1)); }
+                catch (TimeoutException) { }
+                catch (InvalidOperationException) { }
             }
         }
         finally { _capacity.Release(); }

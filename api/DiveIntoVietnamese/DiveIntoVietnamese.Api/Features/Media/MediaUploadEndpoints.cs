@@ -77,7 +77,9 @@ public static class MediaUploadEndpoints
             .Trim()
             .ToLowerInvariant();
 
-        if (!IsCompatibleContentType(
+        var isVocabularyAudio = string.Equals(category.Trim(), "vocabulary-audio", StringComparison.OrdinalIgnoreCase);
+        if ((isVocabularyAudio && (string.IsNullOrWhiteSpace(incomingContentType) || incomingContentType == "application/octet-stream")) ||
+            !IsCompatibleContentType(
                 incomingContentType,
                 rule.ContentType))
         {
@@ -129,7 +131,7 @@ public static class MediaUploadEndpoints
             });
         }
 
-        if (!string.Equals(category.Trim(), "vocabulary-audio", StringComparison.OrdinalIgnoreCase) &&
+        if (!isVocabularyAudio &&
             !HasExpectedFileSignature(
                 fileBytes,
                 rule.ContentType))
@@ -142,7 +144,7 @@ public static class MediaUploadEndpoints
             });
         }
 
-        if (string.Equals(category.Trim(), "vocabulary-audio", StringComparison.OrdinalIgnoreCase))
+        if (isVocabularyAudio)
         {
             var inspection = await audioInspector.InspectAsync(fileBytes, rule.ContentType, cancellationToken);
             if (inspection == AudioInspectionResult.Unavailable)
@@ -162,13 +164,19 @@ public static class MediaUploadEndpoints
                 fileBytes,
                 writable: false);
 
-        var uploadResult = await storage.UploadAsync(
-            fileStream,
-            rule.ContentType,
-            objectPath,
-            cancellationToken);
-
-        return Results.Ok(uploadResult);
+        try
+        {
+            var uploadResult = await storage.UploadAsync(fileStream, rule.ContentType, objectPath, cancellationToken);
+            return Results.Ok(uploadResult);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
     }
 
     private static UploadRule? GetUploadRule(

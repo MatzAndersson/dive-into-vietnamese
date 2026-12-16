@@ -76,8 +76,8 @@ public class FfprobeAudioInspectorTests
     public async Task TimesOutAndReleasesCapacity()
     {
         using var inspector = new FfprobeAudioInspector(Options.Create(new AudioInspectionOptions { ExecutablePath = StallingProbe, TimeoutSeconds = 1 }));
-        Assert.Equal(AudioInspectionResult.Unavailable, await inspector.InspectAsync([1], "audio/mp4", CancellationToken.None));
-        Assert.Equal(AudioInspectionResult.Unavailable, await inspector.InspectAsync([1], "audio/mp4", CancellationToken.None));
+        Assert.Equal(AudioInspectionResult.Unavailable, await inspector.InspectAsync([1], "audio/mp4", CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(AudioInspectionResult.Unavailable, await inspector.InspectAsync([1], "audio/mp4", CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
     [Fact]
@@ -91,8 +91,8 @@ public class FfprobeAudioInspectorTests
         Assert.False(first.IsCompleted);
         Assert.False(second.IsCompleted);
         cancellation.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(TimeSpan.FromSeconds(5)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
     [Fact]
