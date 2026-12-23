@@ -2,7 +2,7 @@ import { api } from "@/lib/api";
 import { LessonsSchema, LessonSchema } from "./schema";
 import type { LessonLevel } from "./types";
 
-type MediaUploadCategory = "lesson-image" | "conversation-audio";
+type MediaUploadCategory = "lesson-image" | "conversation-audio" | "vocabulary-audio";
 
 type MediaUploadResult = {
   url: string;

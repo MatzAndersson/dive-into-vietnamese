@@ -255,6 +255,48 @@ The backend uses PostgreSQL through Entity Framework Core. Local database config
 
 Do not commit real database passwords, API keys, connection strings, or production secrets.
 
+### Vocabulary audio uploads
+
+`POST /api/media/upload/vocabulary-audio` accepts a raw file body up to **2 MiB (2,097,152 bytes)**. Sign in as an Admin or Teacher. Supply the original filename in `X-File-Name` and the media type in `Content-Type`. The API returns `url` and `path` and uses a new GUID under `vocabulary/yyyy/MM/` for each upload.
+
+| Filename extension | Request MIME type | Required audio | Supabase MIME type |
+| --- | --- | --- | --- |
+| `.webm` | `audio/webm` | Opus | `audio/webm` |
+| `.m4a` or `.mp4` | `audio/mp4` | AAC | `audio/mp4` |
+
+The shared uploader also accepts the existing `audio/x-m4a` alias for MP4 audio and normalizes it to `audio/mp4`. Prefer the standard type for new clients. The API checks the base MIME type and uses the actual streams to identify codecs. Missing or generic MIME types are rejected for vocabulary audio.
+
+Use a separate development database and Supabase project for testing. If the bucket restricts MIME types, allow both storage types above and preserve the existing image and conversation types. Keep enough room for 25 MiB conversation files in a shared bucket. A successful upload creates a publicly readable object immediately, even without a saved lesson. Use synthetic tones and track their paths for cleanup.
+
+#### Local checks
+
+Only vocabulary uploads need FFprobe. Set `AudioInspection__ExecutablePath` to a trusted binary or make `ffprobe` available on PATH. The timeout defaults to 10 seconds and is capped at 300 seconds via `AudioInspection__TimeoutSeconds`. From the repository root in PowerShell, adjust the executable path to match the local installation.
+
+```powershell
+$env:AudioInspection__ExecutablePath = 'C:\tools\ffmpeg\bin\ffprobe.exe'
+$env:FFPROBE_TEST_PATH = $env:AudioInspection__ExecutablePath
+dotnet build api/DiveIntoVietnamese/DiveIntoVietnamese.sln
+dotnet test api/DiveIntoVietnamese/DiveIntoVietnamese.sln --no-build
+```
+
+The synthetic fixtures were generated with FFmpeg 9.1 essentials (gyan.dev). FFmpeg licensing depends on the build and enabled components. Check the distributor's configuration and licensing before redistribution.
+
+#### Verification for Issue #11
+
+- **Windows and Chrome, 20 December 2026.** A standalone browser test recorded and played WebM/Opus and MP4/AAC locally. The observed WebM header was 36 bytes. An authenticated Admin uploaded browser-generated test tones through PowerShell to the local API using isolated development storage. Both returned Supabase URLs played successfully.
+- **Manual rejection checks.** Fake WebM returned 400, a 2,097,153-byte body returned 413, and an anonymous upload returned 401. Existing image and conversation uploads also passed against development storage.
+- **Remaining checks.** Test the target Mac and browser. Direct uploads from the frontend with browser cookies and CORS still need verification. The PowerShell checks covered the API independently of the future recorder UI. Repeat the upload and playback checks on a non-production Railway service.
+
+#### Inspection and deployment
+
+FFprobe reads standard input with only the pipe protocol and selected demuxers enabled. The inspector disables external MOV references and absolute paths, limits execution time and captured output, and checks all reported streams and packet counts. The WebM check requires a single `webm` DocType in the first EBML header, which must fit within 4 KiB. FFprobe groups Matroska and WebM together. Some valid MP4 variants may fail the brand check or require seekable input. Inspection cannot detect every corruption or guarantee playback.
+
+For [Railpack](https://railpack.com/guides/installing-packages/), set `RAILPACK_DEPLOY_APT_PACKAGES` to `... ffmpeg` in the test service, preserving any other explicit runtime packages. The three dots retain Railpack's generated packages. In the running container, check `command -v ffprobe` and `ffprobe -version`. Verify supported codecs with actual uploads. Review package security updates and rebuild and retest after patching. Run with least privilege, restricted filesystem and network access, and appropriate CPU, memory and process limits.
+
+Credentialed CORS allows the configured `AllowedOrigins:Frontend` origin. Keep it restricted to the trusted frontend. Cross-origin browser uploads require a preflight because of `X-File-Name`. Review CSRF protections on other cookie-authenticated routes separately. CORS has no effect on non-browser clients.
+
+Each API instance admits two concurrent inspections. The API buffers each upload before inspection and has no upload rate limiter. Before wider use, apply request limits and rate limits to the upload route at the hosting or edge layer while preserving the larger conversation limit.
+
 ## Portfolio Value
 
 This project demonstrates:
