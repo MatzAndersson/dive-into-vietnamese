@@ -1,4 +1,6 @@
 using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Security.Claims;
 using DiveIntoVietnamese.Api.Features.Media;
 using Microsoft.AspNetCore.Builder;
@@ -20,6 +22,7 @@ public class MediaUploadTests
     [InlineData("vocabulary-audio", "voice.mp4", "audio/mp4", HttpStatusCode.OK)]
     [InlineData("vocabulary-audio", "voice.exe", "audio/webm", HttpStatusCode.BadRequest)]
     [InlineData("vocabulary-audio", "voice.webm", "video/webm", HttpStatusCode.BadRequest)]
+    [InlineData("vocabulary-audio", "voice.m4a", "audio/webm", HttpStatusCode.BadRequest)]
     [InlineData("vocabulary-audio", "voice.webm", null, HttpStatusCode.BadRequest)]
     [InlineData("vocabulary-audio", "voice.webm", "application/octet-stream", HttpStatusCode.BadRequest)]
     [InlineData("vocabulary-audio", "voice.m4a", "audio/x-m4a", HttpStatusCode.OK)]
@@ -83,6 +86,15 @@ public class MediaUploadTests
     }
 
     [Fact]
+    public async Task RejectsEmptyVocabularyFileBeforeStorage()
+    {
+        await using var host = await CreateHost();
+        using var response = await Upload(host.Client, "vocabulary-audio", "x.webm", "audio/webm", []);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Null(host.Storage.Path);
+    }
+
+    [Fact]
     public async Task EnforcesVocabularyLimitWhileRetainingConversationLimit()
     {
         await using var host = await CreateHost();
@@ -143,11 +155,15 @@ public class MediaUploadTests
     }
 
     [Theory]
-    [InlineData("opus.webm", "audio/webm", HttpStatusCode.OK)]
-    [InlineData("opus.mka", "audio/webm", HttpStatusCode.BadRequest)]
-    [InlineData("mixed.webm", "audio/webm", HttpStatusCode.BadRequest)]
-    [InlineData("aac.m4a", "audio/mp4", HttpStatusCode.OK)]
-    public async Task RealInspectionControlsStorage(string fixture, string mime, HttpStatusCode expected)
+    [InlineData("opus.webm", "x.webm", "audio/webm", "audio/webm")]
+    [InlineData("opus.webm", "x.webm", "audio/webm;codecs=opus", "audio/webm")]
+    [InlineData("aac.m4a", "x.m4a", "audio/mp4", "audio/mp4")]
+    [InlineData("aac.m4a", "x.m4a", "audio/x-m4a", "audio/mp4")]
+    [InlineData("aac.m4a", "x.mp4", "audio/mp4;codecs=mp4a.40.2", "audio/mp4")]
+    [InlineData("opus.mka", "x.webm", "audio/webm", null)]
+    [InlineData("mixed.webm", "x.webm", "audio/webm", null)]
+    [InlineData("opus.webm", "x.m4a", "audio/mp4", null)]
+    public async Task RealInspectionControlsStorage(string fixture, string filename, string mime, string? expectedStoredType)
     {
         using var inspector = new FfprobeAudioInspector(Options.Create(new AudioInspectionOptions
         {
@@ -155,9 +171,21 @@ public class MediaUploadTests
         }));
         await using var host = await CreateHost(inspector: inspector);
         var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", fixture));
-        var filename = mime == "audio/webm" ? "x.webm" : "x.m4a";
-        Assert.Equal(expected, (await Upload(host.Client, "vocabulary-audio", filename, mime, bytes)).StatusCode);
-        Assert.Equal(expected == HttpStatusCode.OK, host.Storage.Path is not null);
+        using var response = await Upload(host.Client, "vocabulary-audio", filename, mime, bytes);
+        if (expectedStoredType is null)
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Null(host.Storage.Path);
+            return;
+        }
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(expectedStoredType, host.Storage.ContentType);
+        Assert.EndsWith(Path.GetExtension(filename), host.Storage.Path!);
+        var result = await response.Content.ReadFromJsonAsync<MediaUploadResult>();
+        Assert.NotNull(result);
+        Assert.Equal(host.Storage.Path, result.Path);
+        Assert.Equal("https://example.test/asset", result.Url);
     }
 
     [Theory]
@@ -177,7 +205,7 @@ public class MediaUploadTests
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/media/upload/{category}");
         request.Headers.Add("X-File-Name", name);
         request.Content = new ByteArrayContent(bytes);
-        if (mime is not null) request.Content.Headers.ContentType = new(mime);
+        if (mime is not null) request.Content.Headers.ContentType = MediaTypeHeaderValue.Parse(mime);
         return await client.SendAsync(request);
     }
 
@@ -234,6 +262,7 @@ public class MediaUploadTests
     private sealed class FakeStorage : IMediaStorage
     {
         public string? Path { get; private set; }
+        public string? ContentType { get; private set; }
         public Exception? Failure { get; set; }
         public bool WaitForCancellation { get; set; }
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -248,6 +277,7 @@ public class MediaUploadTests
                 catch (OperationCanceledException) { Cancelled.SetResult(); throw; }
             }
             Path = objectPath;
+            ContentType = contentType;
             return new MediaUploadResult("https://example.test/asset", objectPath);
         }
     }

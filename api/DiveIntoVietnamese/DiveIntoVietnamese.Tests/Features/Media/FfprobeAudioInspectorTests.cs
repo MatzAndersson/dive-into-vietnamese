@@ -33,12 +33,14 @@ public class FfprobeAudioInspectorTests
         Assert.Equal(expected, await inspector.InspectAsync(Fixture(name), mime, CancellationToken.None));
     }
 
-    [Fact]
-    public async Task RejectsEmptyMalformedAndTruncatedMedia()
+    [Theory]
+    [InlineData("opus.webm", "audio/webm", 100)]
+    [InlineData("aac.m4a", "audio/mp4", 500)]
+    public async Task RejectsEmptyMalformedAndTruncatedMedia(string fixture, string mime, int length)
     {
         using var inspector = Create();
-        foreach (var bytes in new[] { Array.Empty<byte>(), new byte[] { 1, 2, 3 }, Fixture("opus.webm")[..100], Fixture("aac.m4a")[..500] })
-            Assert.Equal(AudioInspectionResult.Invalid, await inspector.InspectAsync(bytes, "audio/webm", CancellationToken.None));
+        foreach (var bytes in new[] { Array.Empty<byte>(), new byte[] { 1, 2, 3 }, Fixture(fixture)[..length] })
+            Assert.Equal(AudioInspectionResult.Invalid, await inspector.InspectAsync(bytes, mime, CancellationToken.None));
     }
 
     [Fact]
@@ -78,6 +80,8 @@ public class FfprobeAudioInspectorTests
         using var inspector = new FfprobeAudioInspector(Options.Create(new AudioInspectionOptions { ExecutablePath = StallingProbe, TimeoutSeconds = 1 }));
         Assert.Equal(AudioInspectionResult.Unavailable, await inspector.InspectAsync([1], "audio/mp4", CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)));
         Assert.Equal(AudioInspectionResult.Unavailable, await inspector.InspectAsync([1], "audio/mp4", CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)));
+        // The helper returns valid metadata for 255. Leaking both slots would reject this probe.
+        Assert.Equal(AudioInspectionResult.Valid, await inspector.InspectAsync([255], "audio/mp4", CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
     [Fact]
