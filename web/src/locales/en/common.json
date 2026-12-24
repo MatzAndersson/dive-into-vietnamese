@@ -20,6 +20,12 @@
   "lessonsForLevel": "{{level}} lessons",
   "chooseLesson": "Choose a lesson to start practising Vietnamese.",
 
+  "audio": {
+    "playWord": "Play pronunciation of {{text}}",
+    "playExample": "Play example sentence: {{text}}",
+    "stop": "Stop audio: {{text}}",
+    "error": "Unable to play audio. Please try again."
+  },
   "nav": {
     "home": "Home",
     "beginner": "Beginner",
