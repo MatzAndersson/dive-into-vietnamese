@@ -20,6 +20,12 @@
   "lessonsForLevel": "Bài học {{level}}",
   "chooseLesson": "Chọn một bài học để bắt đầu luyện tiếng Việt.",
 
+  "audio": {
+    "playWord": "Phát cách phát âm của {{text}}",
+    "playExample": "Phát câu ví dụ: {{text}}",
+    "stop": "Dừng âm thanh: {{text}}",
+    "error": "Không thể phát âm thanh. Vui lòng thử lại."
+  },
   "nav": {
     "home": "Trang chủ",
     "beginner": "Sơ cấp",

@@ -1,9 +1,11 @@
 import { Link, useParams } from "react-router-dom";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getLessonById } from "../api";
 import QuestionAnswer from "../components/QuestionAnswer";
 import { parseVocabulary } from "../vocabulary";
+import AudioPlayButton from "../components/AudioPlayButton";
+import { AudioPlaybackController } from "../audioPlayback";
 
 type ConversationLine = {
   speaker: string;
@@ -125,6 +127,16 @@ export default function LessonDetailPage() {
   const { id } = useParams();
   const lessonId = Number(id);
   const [showEnglish, setShowEnglish] = useState(true);
+  const [audioState, setAudioState] = useState<{ playing: string | null; error: string | null }>({ playing: null, error: null });
+  const [audioController] = useState(() => new AudioPlaybackController(setAudioState));
+  const conversationRef = useRef<HTMLAudioElement>(null);
+
+  useEffect(() => () => audioController.stop(), [audioController, lessonId]);
+
+  function playVocabulary(id: string, url: string) {
+    conversationRef.current?.pause();
+    audioController.play(id, url);
+  }
 
   const {
     data: lesson,
@@ -270,6 +282,9 @@ export default function LessonDetailPage() {
               <audio
                 controls
                 controlsList="nodownload"
+                preload="none"
+                ref={conversationRef}
+                onPlay={() => audioController.stop()}
                 src={lesson.audioUrl}
                 className="mb-4 w-full"
               >
@@ -336,14 +351,7 @@ export default function LessonDetailPage() {
                           {item.vietnamese}
 
                           {item.audioUrl && (
-                            <audio
-                              controls
-                              controlsList="nodownload"
-                              src={item.audioUrl}
-                              className="mt-2 w-full"
-                            >
-                              Your browser does not support the audio element.
-                            </audio>
+                            <AudioPlayButton text={item.vietnamese} kind="word" playing={audioState.playing === `word-${index}`} error={audioState.error === `word-${index}`} onClick={() => playVocabulary(`word-${index}`, item.audioUrl!)} />
                           )}
                         </td>
 
@@ -353,6 +361,9 @@ export default function LessonDetailPage() {
 
                         <td className="p-3 font-body text-brand-dark">
                           {item.vietnameseExample || "—"}
+                          {item.exampleAudioUrl && (
+                            <AudioPlayButton text={item.vietnameseExample || item.vietnamese} kind="example" playing={audioState.playing === `example-${index}`} error={audioState.error === `example-${index}`} onClick={() => playVocabulary(`example-${index}`, item.exampleAudioUrl!)} />
+                          )}
                         </td>
 
                         <td className="p-3 font-body text-brand-blue">
