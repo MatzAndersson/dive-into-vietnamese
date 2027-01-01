@@ -28,6 +28,10 @@ type ExerciseItem = {
   note?: string;
 };
 
+export function isVocabularyId(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+}
+
 export function validateVocabularyJson(value: string | undefined) {
   if (!value) {
     return undefined;
@@ -49,7 +53,7 @@ export function validateVocabularyJson(value: string | undefined) {
       const vocabularyItem = item as Partial<VocabularyItem>;
 
       if ("id" in vocabularyItem) {
-        if (typeof vocabularyItem.id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(vocabularyItem.id) || ids.has(vocabularyItem.id.toLowerCase())) return true;
+        if (!isVocabularyId(vocabularyItem.id) || ids.has(vocabularyItem.id.toLowerCase())) return true;
         ids.add(vocabularyItem.id.toLowerCase());
       }
       if ([vocabularyItem.audioUrl, vocabularyItem.exampleAudioUrl].some(
